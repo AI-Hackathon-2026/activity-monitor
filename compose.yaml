@@ -1,88 +1,33 @@
 services:
-  ignite-node1:
-    image: apacheignite/ignite:2.16.0
-    environment:
-      - CONFIG_URI=/opt/ignite/config/ignite-config.xml
-      - OPTION_LIBS=ignite-rest-http
-    volumes:
-      - ./ignite-config.xml:/opt/ignite/config/ignite-config.xml:ro
-    networks: [backend]
+  mongo-express:
+    image: mongo-express:1.0.2
     ports:
-      - "10800:10800"
-    healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/ignite?cmd=version"]
-      interval: 5s
-      timeout: 3s
-      retries: 15
-      start_period: 20s
-
-  ignite-node2:
-    image: apacheignite/ignite:2.16.0
+      - "127.0.0.1:${MONGO_EXPRESS_PORT:-8081}:8081"
     environment:
-      - OPTION_LIBS=ignite-rest-http
-      - CONFIG_URI=/opt/ignite/config/ignite-config.xml
-    volumes:
-      - ./ignite-config.xml:/opt/ignite/config/ignite-config.xml:ro
-    networks: [backend]
-    healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/ignite?cmd=version"]
-      interval: 5s
-      timeout: 3s
-      retries: 15
-      start_period: 20s
-
-  ignite-node3:
-    image: apacheignite/ignite:2.16.0
-    environment:
-      - OPTION_LIBS=ignite-rest-http
-      - CONFIG_URI=/opt/ignite/config/ignite-config.xml
-    volumes:
-      - ./ignite-config.xml:/opt/ignite/config/ignite-config.xml:ro
-    networks: [backend]
-    healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/ignite?cmd=version"]
-      interval: 5s
-      timeout: 3s
-      retries: 15
-      start_period: 20s
-
-  app1:
-    build:
-      context: .
-      target: production
-    environment:
-      - SERVER_ID=node1
-      - IGNITE_SETTINGS__CACHE_NAME=whoami_cache
-      - IGNITE_SETTINGS__NODES=[{"host":"ignite-node1","port":10800},{"host":"ignite-node2","port":10800},{"host":"ignite-node3","port":10800}]
+      ME_CONFIG_MONGODB_URL: mongodb://${MONGO_USER:-app}:${MONGO_PASSWORD:-local-mongo-password}@db:27017/?authSource=admin
+      ME_CONFIG_BASICAUTH_ENABLED: "true"
+      ME_CONFIG_BASICAUTH_USERNAME: ${MONGO_EXPRESS_USER:-admin}
+      ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_EXPRESS_PASSWORD:-local-ui-password}
     depends_on:
-      ignite-node1:
+      db:
         condition: service_healthy
-      ignite-node2:
-        condition: service_healthy
-      ignite-node3:
-        condition: service_healthy
-    networks: [backend]
-    ports:
-      - "8001:8000"
+    restart: unless-stopped
 
-  app2:
-    build:
-      context: .
-      target: production
+  db:
+    image: mongo:8.0
+    ports:
+      - "127.0.0.1:27017:27017"
     environment:
-      - SERVER_ID=node2
-      - IGNITE_SETTINGS__CACHE_NAME=whoami_cache
-      - IGNITE_SETTINGS__NODES=[{"host":"ignite-node1","port":10800},{"host":"ignite-node2","port":10800},{"host":"ignite-node3","port":10800}]
-    depends_on:
-      ignite-node1:
-        condition: service_healthy
-      ignite-node2:
-        condition: service_healthy
-      ignite-node3:
-        condition: service_healthy
-    networks: [backend]
-    ports:
-      - "8002:8000"
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-app}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-local-mongo-password}
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --eval, "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
 
-networks:
-  backend:
+volumes:
+  mongo-data:
