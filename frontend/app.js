@@ -109,8 +109,19 @@ $("upload-form").addEventListener("submit", async (event) => {
     showStatus("Uploading…");
     await uploadFile(info, file);
     $("upload-progress").value = 100;
+    showStatus("Verifying upload…");
+    const completion = await fetch("/api/v1/uploads/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ class_name: className, week: Number($("week").value), filename: file.name, size: file.size }),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!completion.ok) {
+      const body = await completion.json().catch(() => null);
+      const detail = typeof body?.detail === "string" ? ` ${body.detail}` : "";
+      throw new Error(`File uploaded, but verification failed (HTTP ${completion.status}).${detail}`);
+    }
     showStatus(`${file.name} uploaded successfully.`, "success");
-    // No completion/finalization request: the current flow ends at the S3 PUT.
     selectedFile = null;
     $("file").value = "";
     $("file-name").textContent = "Drop another file here";
