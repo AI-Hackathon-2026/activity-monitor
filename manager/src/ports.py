@@ -35,3 +35,7 @@ class DocumentStorage(ABC):
         self, object_key: str, expected_checksum: str, expected_size: int
     ):
         pass
+
+    @abstractmethod
+    async def get_download_link(self, object_key: str) -> str:
+        pass

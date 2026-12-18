@@ -51,3 +51,8 @@ class FileManager:
         )
         if not await self.metadata_storage.mark_file_stored(metadata):
             raise UploadConflictError("Upload metadata changed or is no longer pending")
+
+    async def get_download_link(self, class_name: str, week: int, filename: str) -> str:
+        object_key = self._create_object_key(class_name, week, filename)
+        url = await self.document_storage.get_download_link(object_key=object_key)
+        return url

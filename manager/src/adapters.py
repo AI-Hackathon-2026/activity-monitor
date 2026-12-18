@@ -223,6 +223,19 @@ class S3DocumentStorage(DocumentStorage):
 
         return info
 
+    async def get_download_link(self, object_key: str) -> str:
+        url = await self.client.generate_presigned_url(
+            ClientMethod="get_object",
+            Params={
+                "Bucket": self.config.bucket,
+                "Key": object_key,
+                "ResponseContentDisposition": "attachment",
+            },
+            ExpiresIn=self.config.download_url_ttl,
+            HttpMethod="GET",
+        )
+        return url
+
     async def delete_file(self, object_key: str):
         await self.client.delete_object(
             Bucket=self.config.bucket,

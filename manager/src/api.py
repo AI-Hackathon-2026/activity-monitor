@@ -59,6 +59,7 @@ async def finalize_upload(
         )
     except UploadNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
+
     except UploadConflictError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     except UploadVerificationError as error:
@@ -76,6 +77,19 @@ async def browse_files(
 ):
     ids = await file_manager.browse_files(class_name=class_name, week=week)
     return BrowseFilesResponse(filenames=ids)
+
+
+@files_router.get("/download")
+async def get_download_link(
+    class_name: str = "Calculus 1",
+    week: int = 3,
+    filename: str = "assignment.md",
+    file_manager=Depends(get_file_manager),
+):
+    url = await file_manager.get_download_link(
+        class_name=class_name, week=week, filename=filename
+    )
+    return {"download_url": url}
 
 
 router.include_router(uploads_router)

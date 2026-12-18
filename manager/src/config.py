@@ -7,7 +7,7 @@ class MongoMetadataStorageConfig(BaseSettings):
     username: str = Field(default="app", validation_alias="MONGO_USER")
     password: SecretStr = Field(
         validation_alias="MONGO_PASSWORD"
-    )  # TODO remove to secrets
+    )  # TODO move to secrets
     auth_source: str = "admin"
     document_expiration_seconds: int = 60
     database_name: str = "ovs"
@@ -21,6 +21,7 @@ class S3DocumentStorageConfig(BaseSettings):
     access_key: str = Field(validation_alias="S3_ACCESS_KEY")
     secret_key: SecretStr = Field(validation_alias="S3_SECRET_KEY")
     upload_url_ttl: int = 300
+    download_url_ttl: int = 300
 
 
 class Settings(BaseSettings):
