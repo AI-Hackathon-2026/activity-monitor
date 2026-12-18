@@ -5,11 +5,17 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Request
 from pymongo import AsyncMongoClient, ASCENDING
 from pymongo.errors import CollectionInvalid
+from botocore.exceptions import ClientError, BotoCoreError
 
 from src.ports import MetadataStorage, DocumentStorage
 from src.use_cases import FileManager
 from src.entities import DocumentMetadata, UploadInfo, RESTAPIMethods
 from src.config import MongoMetadataStorageConfig, S3DocumentStorageConfig
+from src.exceptions import (
+    UploadConflictError,
+    UploadVerificationError,
+    UploadStorageError,
+)
 
 
 class DocumentStatus(Enum):
@@ -24,7 +30,7 @@ class MetadataSchema:
     week: int
     filename: str
     status: DocumentStatus
-    expiration_date: datetime
+    expiration_date: datetime | None
     checksum: str
 
 
@@ -32,6 +38,28 @@ class InMemoryMetadataStorage(MetadataStorage):
     def __init__(self, config: MongoMetadataStorageConfig):
         self._storage = {}
         self._config = config
+
+    async def get_file(
+        self, class_name: str, week: int, filename: str
+    ) -> DocumentMetadata | None:
+        record = self._storage.get((class_name, week, filename))
+        if record is None:
+            return None
+        return DocumentMetadata(class_name, week, filename, record.checksum)
+
+    async def mark_file_stored(self, metadata: DocumentMetadata) -> bool:
+        record = self._storage.get(
+            (metadata.class_name, metadata.week, metadata.filename)
+        )
+        if (
+            record is None
+            or record.checksum != metadata.checksum
+            or record.status not in (DocumentStatus.PENDING, DocumentStatus.STORED)
+        ):
+            return False
+        record.status = DocumentStatus.STORED
+        record.expiration_date = None
+        return True
 
     async def create_file(self, metadata: DocumentMetadata):
         key = (metadata.class_name, metadata.week, metadata.filename)
@@ -55,6 +83,34 @@ class InMemoryMetadataStorage(MetadataStorage):
 
 
 class MongoMetadataStorage(MetadataStorage):
+    async def get_file(
+        self, class_name: str, week: int, filename: str
+    ) -> DocumentMetadata | None:
+        record = await self.collection.find_one(
+            {"class_name": class_name, "week": week, "filename": filename}
+        )
+        if record is None:
+            return None
+        return DocumentMetadata(class_name, week, filename, record["checksum"])
+
+    async def mark_file_stored(self, metadata: DocumentMetadata) -> bool:
+        result = await self.collection.update_one(
+            {
+                "class_name": metadata.class_name,
+                "week": metadata.week,
+                "filename": metadata.filename,
+                "checksum": metadata.checksum,
+                "status": {
+                    "$in": [DocumentStatus.PENDING.value, DocumentStatus.STORED.value]
+                },
+            },
+            {
+                "$set": {"status": DocumentStatus.STORED.value},
+                "$unset": {"expiration_date": ""},
+            },
+        )
+        return result.matched_count == 1
+
     def __init__(self, config: MongoMetadataStorageConfig):
         self.config = config
         self.client = AsyncMongoClient(
@@ -136,17 +192,34 @@ class S3DocumentStorage(DocumentStorage):
         expected_checksum: str,
         expected_size: int,
     ):
-        info = await self.client.head_object(
-            Bucket=self.config.bucket,
-            Key=object_key,
-            ChecksumMode="ENABLED",
-        )
+        try:
+            info = await self.client.head_object(
+                Bucket=self.config.bucket,
+                Key=object_key,
+                ChecksumMode="ENABLED",
+            )
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") in (
+                "404",
+                "NoSuchKey",
+                "NotFound",
+            ):
+                raise UploadConflictError(
+                    "File has not been uploaded to storage"
+                ) from error
+            raise UploadStorageError(
+                "Could not verify the object in storage"
+            ) from error
+        except BotoCoreError as error:
+            raise UploadStorageError("Could not reach object storage") from error
 
         if info["ContentLength"] != expected_size:
-            raise ValueError("Uploaded file size does not match")
+            raise UploadVerificationError(
+                f"Uploaded file size does not match. Hint: {info['ContentLength']}"
+            )
 
         if info.get("ChecksumSHA256") != expected_checksum:
-            raise ValueError("Uploaded file checksum does not match")
+            raise UploadVerificationError("Uploaded file checksum does not match")
 
         return info
 

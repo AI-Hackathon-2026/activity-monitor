@@ -32,3 +32,14 @@ class BrowseFilesResponse(BaseModel):
         description="The list of filenames for the given class and week.",
         examples=[["assignment1.md", "assignment2.md"]],
     )
+
+
+class FinalizeUploadRequest(BaseModel):
+    class_name: str = Field(min_length=1)
+    week: int = Field(ge=1, le=17)
+    filename: str = Field(min_length=1)
+    size: int = Field(ge=0, description="Expected file size in bytes.")
+
+
+class FinalizeUploadResponse(BaseModel):
+    status: str = "stored"

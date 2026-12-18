@@ -5,6 +5,16 @@ from src.entities import DocumentMetadata, UploadInfo
 
 class MetadataStorage(ABC):
     @abstractmethod
+    async def get_file(
+        self, class_name: str, week: int, filename: str
+    ) -> DocumentMetadata | None:
+        pass
+
+    @abstractmethod
+    async def mark_file_stored(self, metadata: DocumentMetadata) -> bool:
+        pass
+
+    @abstractmethod
     async def create_file(self, metadata: DocumentMetadata):
         pass
 

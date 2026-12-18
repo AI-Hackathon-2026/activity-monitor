@@ -1,10 +1,21 @@
 from typing import Annotated
 
 from fastapi.routing import APIRouter
-from fastapi import Depends, Header
+from fastapi import Depends, Header, HTTPException
 
 from src.entities import DocumentMetadata, UploadInfo
-from src.schemas import UploadRequest, BrowseFilesResponse
+from src.schemas import (
+    UploadRequest,
+    BrowseFilesResponse,
+    FinalizeUploadRequest,
+    FinalizeUploadResponse,
+)
+from src.exceptions import (
+    UploadNotFoundError,
+    UploadConflictError,
+    UploadVerificationError,
+    UploadStorageError,
+)
 from src.adapters import get_file_manager
 
 
@@ -32,6 +43,29 @@ async def create_bucket(
             checksum=upload_request.checksum,
         )
     )
+
+
+@uploads_router.post("/complete", response_model=FinalizeUploadResponse)
+async def finalize_upload(
+    payload: FinalizeUploadRequest,
+    file_manager=Depends(get_file_manager),
+):
+    try:
+        await file_manager.finalize_upload(
+            class_name=payload.class_name,
+            week=payload.week,
+            filename=payload.filename,
+            size=payload.size,
+        )
+    except UploadNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except UploadConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except UploadVerificationError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except UploadStorageError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return FinalizeUploadResponse()
 
 
 @files_router.get("/", response_model=BrowseFilesResponse)

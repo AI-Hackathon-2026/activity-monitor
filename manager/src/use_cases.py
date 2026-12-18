@@ -1,5 +1,6 @@
 from src.ports import MetadataStorage, DocumentStorage
 from src.entities import DocumentMetadata, UploadInfo
+from src.exceptions import UploadNotFoundError, UploadConflictError
 
 
 class FileManager:
@@ -35,3 +36,18 @@ class FileManager:
     async def browse_files(self, class_name: str, week: int) -> list[str]:
         res = await self.metadata_storage.browse_files(class_name=class_name, week=week)
         return res
+
+    async def finalize_upload(
+        self, class_name: str, week: int, filename: str, size: int
+    ):
+        metadata = await self.metadata_storage.get_file(class_name, week, filename)
+        if metadata is None:
+            raise UploadNotFoundError("Upload metadata was not found")
+
+        await self.document_storage.finalize_upload(
+            object_key=self._create_object_key(class_name, week, filename),
+            expected_checksum=metadata.checksum,
+            expected_size=size,
+        )
+        if not await self.metadata_storage.mark_file_stored(metadata):
+            raise UploadConflictError("Upload metadata changed or is no longer pending")
