@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 import uvicorn
 import aioboto3
@@ -24,16 +24,25 @@ async def lifespan(app: FastAPI):
     try:
         await metadata_storage._init_db()
 
-        async with session.client(
-            "s3",
-            endpoint_url=s3_config.url,
-            region_name=s3_config.region,
-            aws_access_key_id=s3_config.access_key,
-            aws_secret_access_key=s3_config.secret_key.get_secret_value(),
-            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
-        ) as client:
+        async with AsyncExitStack() as stack:
+            options = {
+                "region_name": s3_config.region,
+                "aws_access_key_id": s3_config.access_key,
+                "aws_secret_access_key": s3_config.secret_key.get_secret_value(),
+                "config": Config(
+                    signature_version="s3v4", s3={"addressing_style": "path"}
+                ),
+            }
+            client = await stack.enter_async_context(
+                session.client("s3", endpoint_url=s3_config.url, **options)
+            )
+            signing_client = client
+            if s3_config.public_url and s3_config.public_url != s3_config.url:
+                signing_client = await stack.enter_async_context(
+                    session.client("s3", endpoint_url=s3_config.public_url, **options)
+                )
             await client.head_bucket(Bucket=s3_config.bucket)
-            document_storage = S3DocumentStorage(client, s3_config)
+            document_storage = S3DocumentStorage(client, s3_config, signing_client)
 
             app.state.file_manager = FileManager(
                 metadata_storage=metadata_storage, document_storage=document_storage

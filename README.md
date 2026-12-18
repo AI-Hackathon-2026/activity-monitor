@@ -1,60 +1,95 @@
 # Classroom files
 
-A small file-sharing app: choose a class and week, upload a teacher assignment or a named student submission, and download either.
+FastAPI and MongoDB manage file metadata; SeaweedFS stores the bytes. A small
+HTML/JavaScript frontend uploads files and browses finalized files by class and week.
 
-For the proposed production API and guidance on implementing the backend yourself, see [Backend implementation guide](docs/backend-guide.md). It describes a future contract; the differences from this starter are listed in the guide.
+## Run with Docker Compose
 
-## Run
+From this repository root:
 
-```sh
+```bash
 cp .env.example .env
+# Set MONGO_PASSWORD, S3_ACCESS_KEY, and S3_SECRET_KEY in .env.
 docker compose up --build -d
 ```
 
-Open http://localhost:8080. RustFS's console is at http://localhost:9001; use the S3 credentials in `.env`.
+If `.env` already exists, keep it: do not overwrite existing credentials. This
+workspace already has a root `.env` populated from the former `manager/.env`.
+Compose reads root `.env`; changes to `manager/.env` do not affect containers.
+On an existing MongoDB/SeaweedFS volume, use the credentials already configured
+for that volume. Changing initialization variables is not a user migration.
 
-```sh
-docker compose logs -f backend
+Stop any old terminal-run backend/frontend before starting Compose on the same
+ports. Docker runs both application services; no Python or frontend tools are
+needed on the host for normal use.
+
+| Service | Address |
+| --- | --- |
+| Frontend | http://localhost:3000 |
+| Browse | http://localhost:3000/browse.html |
+| Backend API / Locust target | http://localhost:8000 |
+| OpenAPI docs | http://localhost:8000/docs |
+| S3 API | http://localhost:8333 |
+| Mongo Express | http://localhost:8081 |
+
+`BACKEND_PORT` and `FRONTEND_PORT` in root `.env` override the app ports.
+`storage-init` waits for SeaweedFS, ensures the bucket exists, and configures
+browser upload CORS for the chosen frontend port. It exits successfully after
+setup; it is not a long-running service. The backend waits for this job and
+MongoDB. The frontend waits for the backend healthcheck.
+
+```bash
+docker compose ps -a
+docker compose logs -f backend frontend
+docker compose up --build -d  # rebuild after code changes
 docker compose down
 ```
 
-MongoDB and RustFS use named volumes, so stopping the stack preserves files. `docker compose down -v` deletes all data.
+Named volumes preserve MongoDB records and S3 files. `docker compose down -v`
+removes those volumes and their data.
+
+## S3 addresses
+
+Inside Docker, the backend contacts `http://object-storage:8333` for S3 metadata
+and verification requests. It uses `S3_PUBLIC_ENDPOINT` (default
+`http://localhost:8333`) only to sign browser-reachable upload/download URLs.
+The SDK must sign the final hostname: do not rewrite a signed URL afterward.
+
+The default stack is for this computer and binds exposed services to loopback.
+For remote clients configure HTTPS and a reachable S3 public endpoint, and update
+frontend CSP and allowed CORS origins accordingly. No application authentication
+or TLS was added by this Compose migration.
+
+## Upload behavior
+
+The uploader sends bytes directly to S3 using the signed headers. Its current
+flow does not call completion. Browsing shows only `stored` records, so a client
+must call `POST /api/v1/uploads/complete` after the upload to make a file visible.
+The Locust write task performs the whole flow including completion.
+
+## Load testing from the console
+
+Locust stays outside Compose:
+
+```bash
+cd manager
+uv run locust -f load_testing/locustfile.py --host http://localhost:8000 --tags write
+# Or use --tags read to scan existing stored files by class and week.
+```
+
+The write task generates real 1 KiB Markdown files. Load-test data persists in
+the same volumes as other files.
+
+## Tests
+
+```bash
+cd manager
+uv run python -m unittest discover -s tests -v
+```
 
 ## Structure
 
-- `frontend/`: plain HTML, CSS, JavaScript; Nginx serves the page and proxies `/api`.
-- `backend/`: FastAPI, PyMongo, and boto3. Interactive API docs: http://localhost:8080/api/docs.
-- `db`: MongoDB for metadata. No multi-document transactions are needed.
-- `s3`: private, versioned RustFS bucket for file contents.
-
-The backend is organized into small modules:
-
-- `app.py`: FastAPI setup and shared error handling.
-- `routes.py`: HTTP endpoints and query validation.
-- `schemas.py`: upload request validation.
-- `services.py`: upload, finalization, listing, and download logic.
-- `storage.py`: MongoDB/S3 clients, startup, shutdown, and health checks.
-- `config.py`: environment settings.
-
-## Upload consistency
-
-1. `POST /api/uploads` validates metadata, inserts a pending document, and returns a 15-minute presigned PUT URL.
-2. The browser uploads directly to RustFS under a generated key.
-3. `POST /api/uploads/{id}/complete` checks the stored size and atomically marks the document ready, recording the exact object version.
-4. Listings and downloads only include ready documents. Downloads use five-minute signed URLs pinned to that version.
-
-Finalization is idempotent. If its response is lost, the browser can retry without creating another submission. Reusing the upload URL cannot replace the published version. The database and object store do not share an atomic transaction; a failed or abandoned upload stays pending and hidden. Pending records and unused object versions need periodic cleanup; this starter does not run a cleanup worker. Browser retry state lasts until the page reloads.
-
-The API limits declared file size, binds the upload URL to that content length, and verifies stored size before publication. Rate limits and per-user quotas are still needed to prevent repeated uploads from exhausting storage.
-
-## Deployment scope
-
-This is a local, production-shaped starter, not a highly available deployment. The database is a single MongoDB instance, and all containers run on one host. The teacher checkbox labels files; it does not authenticate anyone. Anyone who can reach the app can list and download submissions and upload assignments.
-
-Before public deployment, add authentication and class authorization, TLS, backups and upload quotas; use least-privilege storage/database credentials instead of the local administrative accounts. Pin reviewed image digests and dependencies for your release. The S3 provider uses the official RustFS image; the application talks to its S3-compatible API.
-
-If changing ports or hostnames, update `FRONTEND_ORIGIN`, `S3_PUBLIC_ENDPOINT`, and the frontend's `connect-src` policy in `frontend/nginx.conf`. The S3 public endpoint must be reachable by the browser; `http://s3:9000` is internal to Compose. `FRONTEND_ORIGIN` controls RustFS's upload CORS setting.
-
-## Verify
-
-With the stack running, execute `python3 -m unittest discover -s tests -v`. The integration tests exercise real MongoDB and RustFS, including retries, rejected uploads, and immutable downloads. They create a unique test class and leave its small files in storage.
+- `manager/`: backend source, locked dependencies, tests, and backend Dockerfile.
+- `frontend/`: uploader and browser pages, nginx config, and frontend Dockerfile.
+- `compose.yaml`: application, database, storage, and storage-setup services.
+- `.env.example`: root Compose environment template; real `.env` is ignored.

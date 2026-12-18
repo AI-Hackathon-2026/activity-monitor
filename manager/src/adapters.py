@@ -201,14 +201,15 @@ class MongoMetadataStorage(MetadataStorage):
 
 
 class S3DocumentStorage(DocumentStorage):
-    def __init__(self, client, config: S3DocumentStorageConfig):
+    def __init__(self, client, config: S3DocumentStorageConfig, signing_client=None):
         self.config = config
         self.client = client
+        self.signing_client = signing_client if signing_client is not None else client
 
     async def create_upload_link(
         self, object_key: str, checksum: str, content_type: str
     ) -> UploadInfo:
-        url = await self.client.generate_presigned_url(
+        url = await self.signing_client.generate_presigned_url(
             ClientMethod="put_object",
             Params={
                 "Bucket": self.config.bucket,
@@ -266,7 +267,7 @@ class S3DocumentStorage(DocumentStorage):
         return info
 
     async def get_download_link(self, object_key: str) -> str:
-        url = await self.client.generate_presigned_url(
+        url = await self.signing_client.generate_presigned_url(
             ClientMethod="get_object",
             Params={
                 "Bucket": self.config.bucket,

@@ -6,7 +6,12 @@ from urllib.parse import urlencode
 
 from fastapi import FastAPI
 
-from src.adapters import DocumentStatus, InMemoryMetadataStorage, MongoMetadataStorage
+from src.adapters import (
+    DocumentStatus,
+    InMemoryMetadataStorage,
+    MongoMetadataStorage,
+    S3DocumentStorage,
+)
 from src.api import router
 from src.entities import DocumentMetadata
 from src.use_cases import FileManager
@@ -179,4 +184,37 @@ class BrowseFilesTests(unittest.IsolatedAsyncioTestCase):
         storage.collection.find.assert_called_once_with(
             {"class_name": "Calculus", "week": 2, "status": "stored"},
             {"_id": 0, "filename": 1},
+        )
+
+    async def test_presigning_uses_public_client_and_verification_uses_internal_client(
+        self,
+    ):
+        internal = SimpleNamespace(
+            head_object=AsyncMock(
+                return_value={
+                    "ContentLength": 12,
+                    "ChecksumSHA256": "checksum",
+                }
+            )
+        )
+        public = SimpleNamespace(
+            generate_presigned_url=AsyncMock(
+                return_value="http://localhost:8333/signed"
+            )
+        )
+        config = SimpleNamespace(
+            bucket="documents", upload_url_ttl=300, download_url_ttl=300
+        )
+        storage = S3DocumentStorage(internal, config, signing_client=public)
+        upload = await storage.create_upload_link(
+            "notes.md", "checksum", "text/markdown"
+        )
+        self.assertEqual(upload.url, "http://localhost:8333/signed")
+        self.assertEqual(
+            await storage.get_download_link("notes.md"), "http://localhost:8333/signed"
+        )
+        self.assertEqual(public.generate_presigned_url.await_count, 2)
+        await storage.finalize_upload("notes.md", "checksum", 12)
+        internal.head_object.assert_awaited_once_with(
+            Bucket="documents", Key="notes.md", ChecksumMode="ENABLED"
         )

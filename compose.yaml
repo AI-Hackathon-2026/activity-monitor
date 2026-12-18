@@ -32,17 +32,82 @@ services:
   object_storage:
     image: chrislusf/seaweedfs:latest
     command: mini -dir=/data
+    networks:
+      default:
+        aliases:
+          - object-storage
     environment:
-      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-44e1291f751af1091c35}
-      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-YJVhCmNHPJH-sI2h-AvXTKmYAeYIO97g5O--wu8U15o}
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
       S3_BUCKET: ovs-documents
     ports:
       - "127.0.0.1:8333:8333"
       - "127.0.0.1:8888:8888"
     volumes:
       - s3-data:/data
+    healthcheck:
+      test: [CMD-SHELL, 'status=$$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8333/); [ "$$status" = 200 ] || [ "$$status" = 403 ]']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
     restart: unless-stopped
 
+  storage-init:
+    build: ./manager
+    image: ovs-activity-monitor-manager:local
+    command: [/app/.venv/bin/python, -m, src.init_storage]
+    environment:
+      URL: http://object-storage:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      FRONTEND_ORIGINS: http://localhost:${FRONTEND_PORT:-3000},http://127.0.0.1:${FRONTEND_PORT:-3000}
+    depends_on:
+      object_storage:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    build: ./manager
+    image: ovs-activity-monitor-manager:local
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8000
+      MONGO_ADDR: metadata_db:27017
+      MONGO_USER: ${MONGO_USER:-app}
+      MONGO_PASSWORD: ${MONGO_PASSWORD:?Set MONGO_PASSWORD in .env}
+      URL: http://object-storage:8333
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:8333}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      metadata_db:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, /app/.venv/bin/python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1/]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
 
 volumes:
   s3-data:

@@ -16,6 +16,7 @@ class MongoMetadataStorageConfig(BaseSettings):
 
 class S3DocumentStorageConfig(BaseSettings):
     url: str = "http://localhost:8333"
+    public_url: str | None = Field(default=None, validation_alias="S3_PUBLIC_ENDPOINT")
     region: str = "us-east-1"
     bucket: str = "ovs-documents"
     access_key: str = Field(validation_alias="S3_ACCESS_KEY")

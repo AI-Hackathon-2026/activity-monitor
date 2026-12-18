@@ -41,10 +41,11 @@ update the CORS origins and nginx policy accordingly.
 
 ## Docker
 
-The existing Dockerfile serves the static frontend through nginx and proxies
-`/api/` to a service named `backend` on port 8000. Attach the frontend container
-to that backend's Docker network. The current root Compose file does not define
-that backend service; use `serve.py` for the host-run manager setup.
+From the repository root run `docker compose up --build -d` with credentials in
+root `.env`. Open http://localhost:3000. nginx forwards `/api/` to the backend
+container; storage initialization configures browser CORS automatically. See the
+root README for the full setup. `serve.py` remains available for optional host
+Python development, but is not used by Compose.
 
 ## Browse API
 
