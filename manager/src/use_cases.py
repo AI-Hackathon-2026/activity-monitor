@@ -37,6 +37,12 @@ class FileManager:
         res = await self.metadata_storage.browse_files(class_name=class_name, week=week)
         return res
 
+    async def list_classes(self) -> list[str]:
+        return await self.metadata_storage.list_classes()
+
+    async def list_weeks(self, class_name: str) -> list[int]:
+        return await self.metadata_storage.list_weeks(class_name)
+
     async def finalize_upload(
         self, class_name: str, week: int, filename: str, size: int
     ):

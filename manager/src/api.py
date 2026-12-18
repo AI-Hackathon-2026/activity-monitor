@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi.routing import APIRouter
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Query
 
 from src.entities import DocumentMetadata, UploadInfo
 from src.schemas import (
@@ -9,6 +9,8 @@ from src.schemas import (
     BrowseFilesResponse,
     FinalizeUploadRequest,
     FinalizeUploadResponse,
+    ListClassesResponse,
+    ListWeeksResponse,
 )
 from src.exceptions import (
     UploadNotFoundError,
@@ -27,6 +29,19 @@ files_router = APIRouter(prefix="/files")
 @router.get("/health")
 async def health_check():
     return {"status": "ok"}
+
+
+@router.get("/classes/", response_model=ListClassesResponse)
+async def list_classes(file_manager=Depends(get_file_manager)):
+    return ListClassesResponse(class_names=await file_manager.list_classes())
+
+
+@router.get("/weeks/", response_model=ListWeeksResponse)
+async def list_weeks(
+    class_name: Annotated[str, Query(min_length=1)],
+    file_manager=Depends(get_file_manager),
+):
+    return ListWeeksResponse(weeks=await file_manager.list_weeks(class_name))
 
 
 @uploads_router.post("/")

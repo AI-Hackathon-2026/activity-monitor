@@ -19,7 +19,7 @@ The server binds to loopback and is intended for local development.
 The uploader calculates a Base64 SHA-256 checksum, requests an upload link via
 `POST /api/v1/uploads/` with an `Idempotency-Key`, then uploads raw bytes directly
 to the returned URL with its signed headers. Weeks must be between 1 and 17.
-It does not call any completion endpoint. Browse is reserved for later.
+It does not call any completion endpoint. Browse is available at `/browse.html`. It loads class names and class-specific weeks, lists files, and requests a fresh presigned download URL when a filename is clicked.
 
 ## Browser access to storage
 
@@ -45,3 +45,12 @@ The existing Dockerfile serves the static frontend through nginx and proxies
 `/api/` to a service named `backend` on port 8000. Attach the frontend container
 to that backend's Docker network. The current root Compose file does not define
 that backend service; use `serve.py` for the host-run manager setup.
+
+## Browse API
+
+- `GET /api/v1/classes/` returns `{ "class_names": [...] }`.
+- `GET /api/v1/weeks/?class_name=...` returns `{ "weeks": [...] }`.
+- `GET /api/v1/files/?class_name=...&week=...` returns filenames.
+- `GET /api/v1/files/download?class_name=...&week=...&filename=...` returns `download_url`.
+
+Classes, weeks, and files are listed only from MongoDB records with status `stored`. Pending and expired uploads stay hidden until successful finalization marks them stored. Downloads use browser navigation to S3 and require no extra S3 GET CORS policy.

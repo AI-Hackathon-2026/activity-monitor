@@ -43,3 +43,11 @@ class FinalizeUploadRequest(BaseModel):
 
 class FinalizeUploadResponse(BaseModel):
     status: str = "stored"
+
+
+class ListClassesResponse(BaseModel):
+    class_names: list[str]
+
+
+class ListWeeksResponse(BaseModel):
+    weeks: list[int]

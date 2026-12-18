@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Browse · Classroom files</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/browse.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">Classroom<span>files</span></a>
+    <nav aria-label="Main navigation">
+      <a href="/">Upload</a>
+      <a href="/browse.html" aria-current="page">Browse</a>
+    </nav>
+  </header>
+  <main>
+    <p class="eyebrow">A shared place for your class</p>
+    <h1>Find your next chapter.</h1>
+    <p class="intro">Pick a class and week to find your course materials. Click a file to download it.</p>
+    <section class="card" aria-labelledby="browse-heading">
+      <div class="section-title"><span class="step">01</span><h2 id="browse-heading">Find your materials</h2></div>
+      <div class="fields">
+        <label for="browse-class">Class name
+          <select id="browse-class" disabled><option value="">Loading classes…</option></select>
+        </label>
+        <label for="browse-week">Week
+          <select id="browse-week" disabled><option value="">Choose a class first</option></select>
+        </label>
+      </div>
+      <div class="files-heading">
+        <h2>Files <span id="file-count" class="file-count">0</span></h2>
+        <button id="refresh-files" class="secondary-button" type="button">Refresh</button>
+      </div>
+      <p id="browse-status" class="browse-status" role="status" aria-live="polite">Loading classes…</p>
+      <ul id="file-list" class="file-list" aria-label="Files" aria-busy="false"></ul>
+      <p id="download-status" class="browse-status" role="status" aria-live="polite" hidden></p>
+    </section>
+    <p class="footer-note">Course materials, all in one place.</p>
+  </main>
+</body>
+</html>

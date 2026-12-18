@@ -35,6 +35,24 @@ class MetadataSchema:
 
 
 class InMemoryMetadataStorage(MetadataStorage):
+    async def list_classes(self) -> list[str]:
+        return sorted(
+            {
+                key[0]
+                for key, record in self._storage.items()
+                if record.status == DocumentStatus.STORED
+            }
+        )
+
+    async def list_weeks(self, class_name: str) -> list[int]:
+        return sorted(
+            {
+                key[1]
+                for key, record in self._storage.items()
+                if key[0] == class_name and record.status == DocumentStatus.STORED
+            }
+        )
+
     def __init__(self, config: MongoMetadataStorageConfig):
         self._storage = {}
         self._config = config
@@ -76,13 +94,32 @@ class InMemoryMetadataStorage(MetadataStorage):
 
     async def browse_files(self, class_name: str, week: int) -> list[str]:
         res = []
-        for k in self._storage.keys():
-            if k[0] == class_name and k[1] == week:
+        for k, record in self._storage.items():
+            if (
+                k[0] == class_name
+                and k[1] == week
+                and record.status == DocumentStatus.STORED
+            ):
                 res.append(k[2])
         return res
 
 
 class MongoMetadataStorage(MetadataStorage):
+    async def list_classes(self) -> list[str]:
+        return sorted(
+            await self.collection.distinct(
+                "class_name", {"status": DocumentStatus.STORED.value}
+            )
+        )
+
+    async def list_weeks(self, class_name: str) -> list[int]:
+        return sorted(
+            await self.collection.distinct(
+                "week",
+                {"class_name": class_name, "status": DocumentStatus.STORED.value},
+            )
+        )
+
     async def get_file(
         self, class_name: str, week: int, filename: str
     ) -> DocumentMetadata | None:
@@ -153,7 +190,12 @@ class MongoMetadataStorage(MetadataStorage):
 
     async def browse_files(self, class_name: str, week: int) -> list[str]:
         cursor = self.collection.find(
-            {"class_name": class_name, "week": week}, {"_id": 0, "filename": 1}
+            {
+                "class_name": class_name,
+                "week": week,
+                "status": DocumentStatus.STORED.value,
+            },
+            {"_id": 0, "filename": 1},
         )
         return [doc["filename"] async for doc in cursor]
 

@@ -5,6 +5,14 @@ from src.entities import DocumentMetadata, UploadInfo
 
 class MetadataStorage(ABC):
     @abstractmethod
+    async def list_classes(self) -> list[str]:
+        pass
+
+    @abstractmethod
+    async def list_weeks(self, class_name: str) -> list[int]:
+        pass
+
+    @abstractmethod
     async def get_file(
         self, class_name: str, week: int, filename: str
     ) -> DocumentMetadata | None:
