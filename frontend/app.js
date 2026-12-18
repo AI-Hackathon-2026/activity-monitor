@@ -1,123 +1,126 @@
+"use strict";
+
 const $ = (id) => document.getElementById(id);
-let maxFileBytes = 20 * 1024 * 1024;
-let pendingUpload = null;
+let selectedFile = null;
+let busy = false;
 
-function showStatus(message, error = false) {
-  $("status").textContent = message;
-  $("status").className = error ? "error" : "";
+function showStatus(message, kind = "") {
+  $("upload-status").hidden = false;
+  $("upload-status").className = `status ${kind}`;
+  $("status-text").textContent = message;
 }
 
-async function api(path, options = {}) {
-  const response = await fetch(`/api${path}`, options);
-  const body = await response.json();
-  if (!response.ok) {
-    const message = typeof body.detail === "string" ? body.detail : "Please check the form values.";
-    throw new Error(message);
+function selectFile(file) {
+  if (busy) return;
+  selectedFile = file || null;
+  $("file-name").textContent = file ? file.name : "Drop a file here";
+  $("file-detail").textContent = file
+    ? `${new Intl.NumberFormat().format(file.size)} bytes · Click to choose a different file`
+    : "or click to choose one from your device";
+  $("upload-status").hidden = true;
+}
+
+$("file").addEventListener("change", () => selectFile($("file").files[0]));
+for (const name of ["dragenter", "dragover", "dragleave", "drop"]) {
+  $("drop-zone").addEventListener(name, (event) => {
+    event.preventDefault();
+    $("drop-zone").classList.toggle("dragging", name === "dragenter" || name === "dragover");
+    if (name === "drop" && !busy) {
+      const files = event.dataTransfer.files;
+      if (files.length !== 1) {
+        showStatus("Please drop one file at a time.", "error");
+        return;
+      }
+      $("file").value = "";
+      selectFile(files[0]);
+    }
+  });
+}
+
+async function checksum(file) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("Open this page over HTTPS or localhost to calculate the file checksum.");
   }
-  return body;
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return btoa(String.fromCharCode(...new Uint8Array(digest)));
 }
 
-function selection() {
-  if (!$("filter-form").reportValidity()) return null;
-  const className = $("class-name").value.trim();
-  if (!className) throw new Error("Enter a class name.");
-  return { class_name: className, week: Number($("week").value) };
+function uploadFile(info, file) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(info.url);
+    if (!["http:", "https:"].includes(url.protocol) || info.method !== "PUT") {
+      reject(new Error("The backend returned an invalid upload destination."));
+      return;
+    }
+    const request = new XMLHttpRequest();
+    request.open(info.method, info.url);
+    request.timeout = 15 * 60 * 1000;
+    // Signed headers must be sent exactly as returned by the backend.
+    for (const [name, value] of Object.entries(info.headers)) {
+      request.setRequestHeader(name, value);
+    }
+    request.upload.onprogress = (event) => {
+      if (!event.lengthComputable) return;
+      const percent = Math.round(event.loaded / event.total * 100);
+      $("upload-progress").value = percent;
+      showStatus(percent === 100 ? "Upload sent. Waiting for storage…" : `Uploading… ${percent}%`);
+    };
+    request.onload = () => {
+      if (request.status >= 200 && request.status < 300) resolve();
+      else reject(new Error(`Storage rejected the upload (HTTP ${request.status}). Check the checksum and request a fresh upload link.`));
+    };
+    request.onerror = () => reject(new Error("Could not reach storage. Check its address and bucket CORS settings, then try again."));
+    request.ontimeout = () => reject(new Error("The upload timed out. Please try again."));
+    request.send(file);
+  });
 }
-
-function renderFiles(items, target, isAssignment) {
-  const list = $(target);
-  list.replaceChildren();
-  for (const file of items.filter((item) => item.is_assignment === isAssignment)) {
-    const row = document.createElement("li");
-    const description = document.createElement("div");
-    const name = document.createElement("strong");
-    name.textContent = file.filename;
-    const details = document.createElement("small");
-    const author = file.is_assignment ? "Teacher" : file.student_name;
-    details.textContent = `${author} · ${Math.ceil(file.size / 1024)} KB · ${new Date(file.created_at).toLocaleString()}`;
-    description.append(name, details);
-    const link = document.createElement("a");
-    link.href = `/api/files/${encodeURIComponent(file._id)}/download`;
-    link.textContent = "Download";
-    row.append(description, link);
-    list.append(row);
-  }
-  if (!list.children.length) {
-    const empty = document.createElement("li");
-    empty.className = "empty";
-    empty.textContent = isAssignment ? "No assignments yet." : "No submissions yet.";
-    list.append(empty);
-  }
-}
-
-async function loadFiles() {
-  const selected = selection();
-  if (!selected) return;
-  const items = await api(`/files?${new URLSearchParams(selected)}`);
-  $("selection").textContent = `— ${selected.class_name}, week ${selected.week}`;
-  renderFiles(items, "assignments", true);
-  renderFiles(items, "submissions", false);
-}
-
-$("is-assignment").addEventListener("change", () => {
-  const assignment = $("is-assignment").checked;
-  $("student-field").hidden = assignment;
-  $("student-name").required = !assignment;
-});
-
-$("filter-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  showStatus("Loading files…");
-  try {
-    await loadFiles();
-    showStatus("");
-  } catch (error) {
-    showStatus(error.message, true);
-  }
-});
 
 $("upload-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  $("upload-button").disabled = true;
+  if (busy || !$("upload-form").reportValidity()) return;
+  const className = $("class-name").value.trim();
+  if (!className) { $("class-name").focus(); return; }
+  if (!selectedFile) { showStatus("Choose a file first.", "error"); $("file").focus(); return; }
+  const file = selectedFile;
+  busy = true;
+  for (const id of ["class-name", "week", "file", "upload-button"]) $(id).disabled = true;
+  $("upload-button").textContent = "Uploading…";
+  $("upload-progress").hidden = true;
   try {
-    if (!pendingUpload) {
-      const selected = selection();
-      if (!selected) return;
-      const file = $("file").files[0];
-      if (!file || file.size === 0 || file.size > maxFileBytes) {
-        throw new Error(`Choose a nonempty file up to ${maxFileBytes / 1024 / 1024} MB.`);
-      }
-      showStatus("Uploading file…");
-      const upload = await api("/uploads", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...selected,
-          is_assignment: $("is-assignment").checked,
-          student_name: $("student-name").value,
-          filename: file.name,
-          size: file.size,
-        }),
-      });
-      const response = await fetch(upload.upload_url, { method: "PUT", body: file });
-      if (!response.ok) throw new Error("File upload failed. Please try again.");
-      pendingUpload = upload.id;
+    showStatus("Preparing your file…");
+    const hash = await checksum(file);
+    showStatus("Requesting an upload link…");
+    const response = await fetch("/api/v1/uploads/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ class_name: className, week: Number($("week").value), filename: file.name, checksum: hash }),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      const detail = typeof body?.detail === "string" ? body.detail
+        : Array.isArray(body?.detail) ? body.detail.map((item) => `${item.loc?.join(".")}: ${item.msg}`).join("; ") : "Please try again.";
+      throw new Error(`Could not start upload (HTTP ${response.status}). ${detail}`);
     }
-    showStatus("Finalizing upload…");
-    await api(`/uploads/${pendingUpload}/complete`, { method: "POST" });
-    pendingUpload = null;
+    const info = await response.json();
+    if (!info.url || !info.headers || info.method !== "PUT") throw new Error("The backend returned an unexpected upload response.");
+    $("upload-progress").hidden = false;
+    $("upload-progress").value = 0;
+    showStatus("Uploading…");
+    await uploadFile(info, file);
+    $("upload-progress").value = 100;
+    showStatus(`${file.name} uploaded successfully.`, "success");
+    // No completion/finalization request: the current flow ends at the S3 PUT.
+    selectedFile = null;
     $("file").value = "";
-    await loadFiles();
-    showStatus("File uploaded.");
+    $("file-name").textContent = "Drop another file here";
+    $("file-detail").textContent = "or click to choose one from your device";
   } catch (error) {
-    showStatus(pendingUpload ? `${error.message} Click Retry to finish this upload.` : error.message, true);
+    $("upload-progress").hidden = true;
+    showStatus(error.name === "TimeoutError" ? "The backend timed out. Please try again." : error.message, "error");
   } finally {
-    $("upload-button").disabled = false;
-    $("upload-button").textContent = pendingUpload ? "Retry finalization" : "Upload file";
+    busy = false;
+    for (const id of ["class-name", "week", "file", "upload-button"]) $(id).disabled = false;
+    $("upload-button").innerHTML = 'Upload file <span aria-hidden="true">↗</span>';
   }
 });
-
-api("/config").then((config) => {
-  maxFileBytes = config.max_file_bytes;
-  $("file-limit").textContent = `Maximum file size: ${maxFileBytes / 1024 / 1024} MB.`;
-}).catch((error) => showStatus(error.message, true));

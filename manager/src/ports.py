@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 
-from src.entities import DocumentMetadata
+from src.entities import DocumentMetadata, UploadInfo
 
 
 class MetadataStorage(ABC):
@@ -14,4 +14,14 @@ class MetadataStorage(ABC):
 
 
 class DocumentStorage(ABC):
-    pass
+    @abstractmethod
+    async def create_upload_link(
+        self, object_key: str, checksum: str, content_type: str
+    ) -> UploadInfo:
+        pass
+
+    @abstractmethod
+    async def finalize_upload(
+        self, object_key: str, expected_checksum: str, expected_size: int
+    ):
+        pass

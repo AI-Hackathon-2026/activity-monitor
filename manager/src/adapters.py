@@ -6,9 +6,10 @@ from fastapi import Request
 from pymongo import AsyncMongoClient, ASCENDING
 from pymongo.errors import CollectionInvalid
 
-from src.ports import MetadataStorage
-from src.entities import DocumentMetadata
-from src.config import MongoMetadataStorageConfig
+from src.ports import MetadataStorage, DocumentStorage
+from src.use_cases import FileManager
+from src.entities import DocumentMetadata, UploadInfo, RESTAPIMethods
+from src.config import MongoMetadataStorageConfig, S3DocumentStorageConfig
 
 
 class DocumentStatus(Enum):
@@ -59,7 +60,7 @@ class MongoMetadataStorage(MetadataStorage):
         self.client = AsyncMongoClient(
             f"mongodb://{self.config.mongo_addr}",
             username=self.config.username,
-            password=self.config.password,
+            password=self.config.password.get_secret_value(),
             authSource=self.config.auth_source,
             serverSelectionTimeoutMS=5000,
         )
@@ -101,5 +102,60 @@ class MongoMetadataStorage(MetadataStorage):
         return [doc["filename"] async for doc in cursor]
 
 
-def get_metadata_storage(request: Request) -> MetadataStorage:
-    return request.app.state.metadata_storage
+class S3DocumentStorage(DocumentStorage):
+    def __init__(self, client, config: S3DocumentStorageConfig):
+        self.config = config
+        self.client = client
+
+    async def create_upload_link(
+        self, object_key: str, checksum: str, content_type: str
+    ) -> UploadInfo:
+        url = await self.client.generate_presigned_url(
+            ClientMethod="put_object",
+            Params={
+                "Bucket": self.config.bucket,
+                "Key": object_key,
+                "ContentType": content_type,
+                "ChecksumSHA256": checksum,
+            },
+            ExpiresIn=self.config.upload_url_ttl,
+            HttpMethod="PUT",
+        )
+        return UploadInfo(
+            url=url,
+            method=RESTAPIMethods.PUT,
+            headers={
+                "Content-Type": content_type,
+                "x-amz-checksum-sha256": checksum,
+            },
+        )
+
+    async def finalize_upload(
+        self,
+        object_key: str,
+        expected_checksum: str,
+        expected_size: int,
+    ):
+        info = await self.client.head_object(
+            Bucket=self.config.bucket,
+            Key=object_key,
+            ChecksumMode="ENABLED",
+        )
+
+        if info["ContentLength"] != expected_size:
+            raise ValueError("Uploaded file size does not match")
+
+        if info.get("ChecksumSHA256") != expected_checksum:
+            raise ValueError("Uploaded file checksum does not match")
+
+        return info
+
+    async def delete_file(self, object_key: str):
+        await self.client.delete_object(
+            Bucket=self.config.bucket,
+            Key=object_key,
+        )
+
+
+def get_file_manager(request: Request) -> FileManager:
+    return request.app.state.file_manager

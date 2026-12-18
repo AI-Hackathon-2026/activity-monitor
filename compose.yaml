@@ -4,16 +4,16 @@ services:
     ports:
       - "127.0.0.1:${MONGO_EXPRESS_PORT:-8081}:8081"
     environment:
-      ME_CONFIG_MONGODB_URL: mongodb://${MONGO_USER:-app}:${MONGO_PASSWORD:-local-mongo-password}@db:27017/?authSource=admin
+      ME_CONFIG_MONGODB_URL: mongodb://${MONGO_USER:-app}:${MONGO_PASSWORD:-local-mongo-password}@metadata_db:27017/?authSource=admin
       ME_CONFIG_BASICAUTH_ENABLED: "true"
       ME_CONFIG_BASICAUTH_USERNAME: ${MONGO_EXPRESS_USER:-admin}
       ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_EXPRESS_PASSWORD:-local-ui-password}
     depends_on:
-      db:
+      metadata_db:
         condition: service_healthy
     restart: unless-stopped
 
-  db:
+  metadata_db:
     image: mongo:8.0
     ports:
       - "127.0.0.1:27017:27017"
@@ -29,5 +29,21 @@ services:
       retries: 20
     restart: unless-stopped
 
+  object_storage:
+    image: chrislusf/seaweedfs:latest
+    command: mini -dir=/data
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-44e1291f751af1091c35}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-YJVhCmNHPJH-sI2h-AvXTKmYAeYIO97g5O--wu8U15o}
+      S3_BUCKET: ovs-documents
+    ports:
+      - "127.0.0.1:8333:8333"
+      - "127.0.0.1:8888:8888"
+    volumes:
+      - s3-data:/data
+    restart: unless-stopped
+
+
 volumes:
+  s3-data:
   mongo-data:
